@@ -22,7 +22,7 @@
 </head>
 <body>
 <h1>Storefront payments</h1>
-<p class="quiet">How the storefront reaches the payment gateway. New details are tested first, and only used when every check passes.</p>
+<p class="quiet">How sales orders are paid through the payment gateway. New details are tested first, and only used when every check passes.</p>
 <p id="state" role="status">Loading…</p>
 <dl id="current"></dl>
 <div id="actions" hidden>
@@ -45,10 +45,10 @@
   <input id="webhookSecret" name="webhookSecret" type="password" autocomplete="new-password">
   <label for="storefrontUrl">Storefront address</label>
   <input id="storefrontUrl" name="storefrontUrl" type="url" placeholder="https://shop.example.com">
-  <label for="reader">Storefront user <small>the InvenTree user whose API token the storefront uses</small></label>
+  <label for="reader">Storefront user <small>the InvenTree user that payments are recorded as when nobody is signed in</small></label>
   <input id="reader" name="reader">
-  <label for="accountName">Account name <small>only for a further business on the same storefront</small></label>
-  <input id="accountName" name="accountName">
+  <label for="inventreeUrl">This InvenTree's address <small>as people sign in to it, reachable over the internet</small></label>
+  <input id="inventreeUrl" name="inventreeUrl" type="url">
   <button type="submit" id="save">Test and save</button>
 </form>
 
@@ -76,11 +76,12 @@ function show(data) {
   if (!data.state) return
   const c = data.connection
   $("state").textContent = { CONNECTED: c && `Connected as ${c.merchantCode}, ${c.environment}.`, NOT_CONNECTED: "Not connected.", LOCKED: "The saved connection can't be opened, so online payments are off. Enter all the details again." }[data.state]
-  $("current").replaceChildren(...(c ? [["Gateway", c.gatewayUrl], ["API key", c.apiKey], ["Webhook secret", c.webhookSecret], ["Storefront", c.storefrontUrl], ["Webhook URL", c.webhookUrl], ["Storefront user", c.reader], ["Last good test", `${when(c.testedAt)}, ${c.testedBy}`]] : []).flatMap(([k, v]) => [el("dt", k), el("dd", v)]))
+  $("current").replaceChildren(...(c ? [["Gateway", c.gatewayUrl], ["API key", c.apiKey], ["Webhook secret", c.webhookSecret], ["Storefront", c.storefrontUrl], ["InvenTree", c.inventreeUrl], ["Webhook URL", c.webhookUrl], ["Storefront user", c.reader], ["Last good test", `${when(c.testedAt)}, ${c.testedBy}`]] : []).flatMap(([k, v]) => [el("dt", k), el("dd", v)]))
   $("actions").hidden = !c
   $("formTitle").textContent = c ? "Change" : "Connect"
   $("apiKey").placeholder = $("webhookSecret").placeholder = c ? "Leave empty to keep the current one" : ""
-  if (c && !filled) for (const k of ["gatewayUrl", "environment", "storefrontUrl", "reader", "accountName"]) $(k).value = c[k]
+  if (c && !filled) for (const k of ["gatewayUrl", "environment", "storefrontUrl", "reader", "inventreeUrl"]) $(k).value = c[k]
+  if (!c && !filled) $("inventreeUrl").value = location.origin
   filled = true
   $("history").replaceChildren(...(data.history.length ? data.history.map((h) => el("li", `${when(h.at)}, ${h.by}: ${h.what}`)) : [el("li", "None yet.")]))
 }
@@ -119,7 +120,7 @@ $("form").addEventListener("submit", (event) => {
     const data = await ask("POST", "connect/", Object.fromEntries(new FormData($("form"))))
     if (data.saved) $("apiKey").value = $("webhookSecret").value = ""
     show(data)
-    results(data, data.saved ? "Saved. The storefront uses it within a minute." : data.errors ? "Some details need correcting." : undefined)
+    results(data, data.saved ? "Saved. Payments use it from now on." : data.errors ? "Some details need correcting." : undefined)
   })
 })
 $("test").addEventListener("click", () => busy(async () => {

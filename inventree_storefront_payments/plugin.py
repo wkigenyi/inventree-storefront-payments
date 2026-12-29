@@ -50,7 +50,9 @@ class StorefrontPaymentsPlugin(SettingsMixin, UrlsMixin, InvenTreePlugin):
     }
 
     def setup_urls(self):
-        """The page for people, and the addresses the page and the storefront use."""
+        """The page for people, and the addresses the page, the storefront and the gateway use."""
+        from InvenTree.permissions import auth_exempt
+
         from . import views
 
         return [
@@ -59,4 +61,8 @@ class StorefrontPaymentsPlugin(SettingsMixin, UrlsMixin, InvenTreePlugin):
             path('connect/', views.ConnectView.as_view(), name='connect'),
             path('test/', views.CheckView.as_view(), name='test'),
             path('connection/', views.ConnectionView.as_view(), name='connection'),
+            path('summary/', views.SummaryView.as_view(), name='summary'),
+            path('gateway/', views.GatewayView.as_view(), name='gateway'),
+            # The gateway isn't signed in to InvenTree: its signature is checked instead.
+            path('webhook/', auth_exempt(views.WebhookView.as_view()), name='webhook'),
         ]

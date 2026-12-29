@@ -1,5 +1,6 @@
-"""The plugin's addresses. Superusers set the connection up; the storefront's own user reads it."""
+"""The plugin's addresses. Superusers set the connection up; people with rights to sales orders use it."""
 
+import json
 import logging
 import re
 import time
@@ -18,13 +19,17 @@ from rest_framework.views import APIView
 
 from users.authentication import ApiTokenAuthentication
 
-from . import store
-from .addresses import clean, is_nearby
+from . import calls, store
+from .addresses import clean
 from .checks import Run, webhook_address
+from .remote import Failed, Gateway
+from .reports import REPORT, signed
+from .version import VERSION
 
 logger = logging.getLogger('inventree')
 
-ACCOUNT_NAME = re.compile(r'^[a-z0-9][a-z0-9-]{0,39}$')
+# A webhook of the gateway is a few hundred bytes.
+MAX_WEBHOOK = 64 * 1024
 KEY = re.compile(r'^mk_(test|live)_[\x21-\x7e]{8,190}$')
 SECRET = re.compile(r'^whsec_[\x21-\x7e]{8,190}$')
 
@@ -67,7 +72,7 @@ def describe():
         shown = {
             key: connection.get(key)
             for key in (
-                'gatewayUrl', 'storefrontUrl', 'accountName', 'merchantCode', 'environment', 'testedAt', 'testedBy'
+                'gatewayUrl', 'storefrontUrl', 'inventreeUrl', 'merchantCode', 'environment', 'testedAt', 'testedBy'
             )
         }
         shown['reader'] = connection['readerName']
@@ -75,6 +80,8 @@ def describe():
         shown['webhookSecret'] = hint(connection['webhookSecret'])
         shown['webhookUrl'] = webhook_address(connection)
     return {
+        # Storefronts tell by this what they can ask.
+        'version': VERSION,
         'state': state,
         'removed': removed,
         'connection': shown,
@@ -141,43 +148,108 @@ class CheckView(PluginView):
 
 
 class ConnectionView(PluginView):
-    """The connection itself, for the storefront. Removing it is for superusers."""
-
-    def get_permissions(self):
-        """Any signed-in user may ask for the state; the rest depends on who they are."""
-        return [IsAuthenticated()] if self.request.method == 'GET' else [IsSuperuser()]
-
-    def get(self, request):
-        """Secrets only for the user named in the connection, and only with an API token."""
-        if not request.is_secure() and not is_nearby(request.get_host().rsplit(':', 1)[0].strip('[]')):
-            return Response({'detail': 'Use https to read the connection.'}, status=403)
-        state, connection, removed = store.state()
-        candidate = store.candidate()
-        by_token = request.auth is not None
-
-        def reads(details):
-            return bool(details) and by_token and details['reader'] == request.user.pk
-
-        if connection and not reads(connection) and not reads(candidate):
-            return Response({'detail': 'This user is not the one the storefront reads the connection as.'}, status=403)
-        answer = {'state': state, 'removed': removed, 'connection': None, 'candidate': None}
-        if reads(connection):
-            answer['connection'] = {
-                key: connection[key]
-                for key in (
-                    'id', 'gatewayUrl', 'apiKey', 'webhookSecret', 'storefrontUrl', 'accountName', 'merchantCode',
-                    'environment',
-                )
-            }
-        if reads(candidate):
-            answer['candidate'] = {key: candidate[key] for key in ('id', 'webhookSecret', 'expiresAt')}
-        return Response(answer)
+    """The connection in use. Its secrets can't be read, by anyone."""
 
     def delete(self, request):
         """Payments are off from now on."""
         store.remove(request.user.username)
         logger.info('Storefront payments: connection removed by user %s', request.user.pk)
         return Response(describe())
+
+
+class SummaryView(PluginView):
+    """Whether payments can be taken, for everyone who is signed in."""
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        """The state, and whether the money is real."""
+        state, connection, removed = store.state()
+        shown = connection and {key: connection[key] for key in ('id', 'merchantCode', 'environment', 'storefrontUrl')}
+        return Response({'state': state, 'removed': removed, 'connection': shown})
+
+
+class GatewayView(PluginView):
+    """Asks the gateway something with the merchant's key, for someone who may."""
+
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        """`{method, path, query, body, key}`. 200 `{status, body}` with whatever the gateway answered."""
+        from users.permissions import check_user_role
+
+        data = request.data if isinstance(request.data, dict) else {}
+        method, path = data.get('method'), data.get('path')
+        call = calls.right_for(method, path)
+        if call is None:
+            return Response({'detail': 'This is not something to ask the gateway here.'}, status=400)
+        right, kind, payment_id = call
+        if not check_user_role(request.user, 'sales_order', right):
+            what = 'give money back' if kind == 'refund' else 'do this'
+            return Response({'detail': f'You need the right to {right} sales orders to {what}.'}, status=403)
+        state, connection, removed = store.state()
+        if state != store.CONNECTED:
+            return Response({'detail': 'No gateway is connected.', 'state': state, 'removed': removed}, status=409)
+        query, body = (data.get(name) if isinstance(data.get(name), dict) else {} for name in ('query', 'body'))
+        try:
+            status, answer = calls.ask(
+                Gateway(connection['gatewayUrl'], connection['apiKey']),
+                connection, kind, payment_id, method, path, query, body, data.get('key'),
+            )
+        except Failed as failed:
+            return Response({'detail': str(failed)}, status=502)
+        if kind == 'refund':
+            logger.info('Storefront payments: refund of %s asked by user %s: %s', payment_id, request.user.pk, status)
+        return Response({'status': status, 'body': answer})
+
+
+class WebhookView(APIView):
+    """Where the gateway reports payments. Public: the signature is the credential."""
+
+    authentication_classes = []
+    permission_classes = []
+    # InvenTree allows strangers 20 requests a minute, which a busy shop's payments pass.
+    throttle_classes = []
+    renderer_classes = [JSONRenderer]
+
+    def post(self, request):
+        """2xx tells the gateway it is done; anything else makes it send the report again later."""
+        from InvenTree.tasks import offload_task
+
+        if int(request.META.get('CONTENT_LENGTH') or 0) > MAX_WEBHOOK:
+            return Response({'detail': 'Too long.'}, status=413)
+        raw = request.body
+        try:
+            event = json.loads(raw)
+            kind, payment = event['type'], event.get('data') or {}
+            reference, session_id = payment.get('merchantReference'), payment.get('checkoutSessionId')
+        except (ValueError, KeyError, TypeError, AttributeError):
+            return Response({'detail': 'Not a report of the gateway.'}, status=400)
+        state, connection, _ = store.state()
+        # While new details are tested, a test has to be signed with their secret: were the one in use good too, a
+        # wrong new one would go unnoticed. Payments are only ever reported with the one in use.
+        tested = store.candidate() if kind == 'webhook.test' else None
+        used = tested or (connection if state == store.CONNECTED else None)
+        if used is None:
+            return Response({'detail': 'No gateway is connected.'}, status=503)
+        if not signed(raw, request.headers.get('X-Signature'), used['webhookSecret']):
+            return Response({'detail': 'Bad signature.'}, status=400)
+        if kind == 'webhook.test':
+            return Response({'detail': 'Test received.'})
+        # Another system may take payments with the same merchant account.
+        if not str(kind).startswith('payment.') or calls.order_of(reference) is None:
+            return Response({'detail': 'Not a payment of an order here.'})
+        # Always left to the worker, even one that is stopped now: were it done here, requests of InvenTree would wait
+        # for the storefront, which waits for InvenTree.
+        kept = offload_task(
+            REPORT,
+            reference, session_id,
+            # InvenTree leaves out a task that waits already. Another report of the same payment is news.
+            str(request.headers.get('X-Webhook-Id') or '')[:64], group='storefront-payments', force_async=True,
+        )
+        if not kept:
+            return Response({'detail': 'Try again later.'}, status=503)
+        return Response({'detail': 'Accepted.'})
 
 
 class PageView(View):
@@ -212,13 +284,10 @@ def read_details(data, current):
             return ''
 
     gateway_url, storefront_url = address('gatewayUrl'), address('storefrontUrl')
+    inventree_url = address('inventreeUrl')
     environment = text('environment').upper()
     if environment not in ('TEST', 'LIVE'):
         errors['environment'] = 'Choose TEST or LIVE.'
-
-    account = text('accountName').lower()
-    if account and (not ACCOUNT_NAME.match(account) or account == 'default'):
-        errors['accountName'] = 'Use lower case letters, digits and dashes.'
 
     same_gateway = bool(current) and current['gatewayUrl'] == gateway_url
     api_key = text('apiKey')
@@ -255,7 +324,7 @@ def read_details(data, current):
             'apiKey': api_key,
             'webhookSecret': secret,
             'storefrontUrl': storefront_url,
-            'accountName': account,
+            'inventreeUrl': inventree_url,
             'reader': reader.pk,
             'readerName': reader.username,
         },
@@ -274,7 +343,7 @@ def changes(before, after, facts):
         'apiKey': 'API key',
         'webhookSecret': 'webhook secret',
         'storefrontUrl': 'storefront address',
-        'accountName': 'account name',
+        'inventreeUrl': 'InvenTree address',
         'reader': 'storefront user',
     }
     changed = [label for key, label in labels.items() if before[key] != after[key]]

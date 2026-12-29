@@ -129,7 +129,8 @@ def state():
     if stored is None:
         # Emptied behind our back: there was a connection once.
         return (LOCKED if history else NOT_CONNECTED), None, False
-    if stored.get('removed'):
+    # Without InvenTree's address it was made by version 0.1, whose storefront read the key itself.
+    if stored.get('removed') or not stored.get('inventreeUrl'):
         return NOT_CONNECTED, None, True
     return CONNECTED, stored, False
 
