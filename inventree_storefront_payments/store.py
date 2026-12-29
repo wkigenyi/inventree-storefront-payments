@@ -1,0 +1,205 @@
+"""Where the connection is kept: encrypted values in this plugin's own settings.
+
+InvenTree lets any staff user change a plugin's settings through its API, and stores them as plain
+text. So each value is encrypted and authenticated with a key derived from InvenTree's SECRET_KEY,
+and the settings refuse any other value. Should one get in some other way (straight into the
+database, or a new SECRET_KEY), it can't be opened and the state is LOCKED: payments are off.
+"""
+
+import base64
+import contextlib
+import json
+import time
+
+from django.conf import settings
+from django.core.exceptions import ValidationError
+from django.db import transaction
+
+from cryptography.fernet import Fernet, InvalidToken
+from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.kdf.hkdf import HKDF
+
+CONNECTION = 'CONNECTION'
+CANDIDATE = 'CANDIDATE'
+HISTORY = 'HISTORY'
+
+NOT_CONNECTED = 'NOT_CONNECTED'
+CONNECTED = 'CONNECTED'
+LOCKED = 'LOCKED'
+
+# InvenTree keeps at most this many characters in a setting.
+MAX_LENGTH = 2000
+HISTORY_ENTRIES = 10
+# How long a test may take. After that its candidate is worth nothing.
+CANDIDATE_SECONDS = 120
+
+
+class Locked(Exception):
+    """The stored value can't be opened."""
+
+
+class Busy(Exception):
+    """Someone else's test is running."""
+
+
+class TooLong(Exception):
+    """The details don't fit in a setting."""
+
+
+def _config():
+    from plugin.registry import registry
+
+    from .plugin import SLUG
+
+    return registry.get_plugin_config(SLUG)
+
+
+def _fernet(key):
+    # The setting's name is part of the key, so one setting's value can't be put in another's place.
+    derived = HKDF(
+        algorithm=hashes.SHA256(), length=32, salt=None, info=f'storefront-payments:v1:{key}'.encode()
+    ).derive(str(settings.SECRET_KEY).encode())
+    return Fernet(base64.urlsafe_b64encode(derived))
+
+
+def _row(key):
+    # Not through get_setting: that may answer from a cache, and another process may have changed it.
+    from plugin.models import PluginSetting
+
+    return PluginSetting.objects.filter(plugin=_config(), key=key).first()
+
+
+def _read(key):
+    row = _row(key)
+    if row is None or not row.value:
+        return None
+    try:
+        return json.loads(_fernet(key).decrypt(row.value.encode()))
+    except (InvalidToken, ValueError) as error:
+        raise Locked from error
+
+
+def _write(key, data):
+    from plugin.models import PluginSetting
+
+    # Nothing (None) is encrypted too: an empty value can come from anyone.
+    value = _fernet(key).encrypt(json.dumps(data, separators=(',', ':')).encode()).decode()
+    if len(value) > MAX_LENGTH:
+        raise TooLong
+    row = _row(key) or PluginSetting(plugin=_config(), key=key)
+    row.value = value
+    row.save()
+
+
+def refuse_outside_change(key, value):
+    """The settings' validator: only a value encrypted by this plugin, for this setting, is accepted.
+
+    It doesn't ask who is writing: InvenTree can load a plugin's modules more than once, so a note
+    kept in one of them may not be seen here.
+    """
+    if value:
+        with contextlib.suppress(InvalidToken, ValueError):
+            _fernet(key).decrypt(str(value).encode())
+            return
+    else:
+        # InvenTree creates the empty rows itself.
+        row = _row(key)
+        if row is None or not row.value:
+            return
+    raise ValidationError('Change this on the Storefront payments page.')
+
+
+@contextlib.contextmanager
+def _exclusive():
+    """One change at a time, in every process."""
+    from plugin.models import PluginConfig
+
+    with transaction.atomic():
+        PluginConfig.objects.select_for_update().get(pk=_config().pk)
+        yield
+
+
+def state():
+    """(state, connection or None, whether it was removed on purpose)."""
+    try:
+        stored = _read(CONNECTION)
+        history = _read(HISTORY)
+    except Locked:
+        return LOCKED, None, False
+    if stored is None:
+        # Emptied behind our back: there was a connection once.
+        return (LOCKED if history else NOT_CONNECTED), None, False
+    if stored.get('removed'):
+        return NOT_CONNECTED, None, True
+    return CONNECTED, stored, False
+
+
+def candidate():
+    """The connection being tested now, or None."""
+    try:
+        found = _read(CANDIDATE)
+    except Locked:
+        return None
+    return found if found and found['expiresAt'] > time.time() else None
+
+
+def begin(details):
+    """Puts details up for testing."""
+    with _exclusive():
+        if candidate():
+            raise Busy
+        _write(CANDIDATE, {**details, 'expiresAt': int(time.time()) + CANDIDATE_SECONDS})
+
+
+def end(connection_id):
+    """The test is over. Leaves a later test alone."""
+    with _exclusive():
+        current = candidate()
+        if current is None or current['id'] == connection_id:
+            _write(CANDIDATE, None)
+
+
+def promote(connection_id, facts, by, what):
+    """Makes the tested details the connection in use. False when the test took too long."""
+    with _exclusive():
+        current = candidate()
+        if current is None or current['id'] != connection_id:
+            return False
+        current.pop('expiresAt')
+        _write(CONNECTION, {**current, **facts})
+        _write(CANDIDATE, None)
+        _log(by, what)
+        return True
+
+
+def update_facts(connection_id, facts):
+    """Records a later test of the connection in use."""
+    with _exclusive():
+        found, connection, _ = state()
+        if found == CONNECTED and connection['id'] == connection_id:
+            _write(CONNECTION, {**connection, **facts})
+
+
+def remove(by):
+    """Removes the connection; payments are off from now on."""
+    with _exclusive():
+        _write(CONNECTION, {'removed': True})
+        _write(CANDIDATE, None)
+        _log(by, 'Removed the connection')
+
+
+def history():
+    """The latest changes, newest first."""
+    try:
+        return _read(HISTORY) or []
+    except Locked:
+        return []
+
+
+def _log(by, what):
+    entries = [{'at': int(time.time()), 'by': by[:60], 'what': what[:120]}, *history()][:HISTORY_ENTRIES]
+    while True:
+        try:
+            return _write(HISTORY, entries)
+        except TooLong:
+            entries.pop()

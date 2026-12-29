@@ -1,0 +1,25 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "inventree-storefront-payments"
+description = "Keeps a storefront's payment gateway connection in InvenTree, and tests it before it is used"
+readme = "README.md"
+requires-python = ">=3.11"
+dynamic = ["version"]
+# requests, cryptography and djangorestframework come with InvenTree, in the versions it needs.
+dependencies = []
+
+[project.entry-points."inventree_plugins"]
+StorefrontPaymentsPlugin = "inventree_storefront_payments.plugin:StorefrontPaymentsPlugin"
+
+[tool.setuptools.packages.find]
+include = ["inventree_storefront_payments*"]
+exclude = ["*.tests*"]
+
+[tool.setuptools.package-data]
+inventree_storefront_payments = ["*.html"]
+
+[tool.setuptools.dynamic]
+version = {attr = "inventree_storefront_payments.version.VERSION"}

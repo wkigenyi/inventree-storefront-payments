@@ -1,0 +1,62 @@
+"""The plugin itself: its settings and its addresses under /plugin/storefront-payments/."""
+
+from django.urls import path
+
+from plugin import InvenTreePlugin
+from plugin.mixins import SettingsMixin, UrlsMixin
+
+from .version import VERSION
+
+SLUG = 'storefront-payments'
+
+
+def _guard(key):
+    """Refuses changes made anywhere but in this plugin, such as InvenTree's own settings API."""
+
+    def validate(value):
+        from .store import refuse_outside_change
+
+        refuse_outside_change(key, value)
+
+    return validate
+
+
+def _setting(key, name):
+    return {
+        'name': name,
+        'description': 'Encrypted. Changed on the plugin page only.',
+        'default': '',
+        'protected': True,
+        'hidden': True,
+        'validator': _guard(key),
+    }
+
+
+class StorefrontPaymentsPlugin(SettingsMixin, UrlsMixin, InvenTreePlugin):
+    """Holds the storefront's connection to the payment gateway."""
+
+    NAME = 'StorefrontPayments'
+    SLUG = SLUG
+    TITLE = 'Storefront payments'
+    DESCRIPTION = 'Connects the storefront to the payment gateway, and tests the connection before it is used'
+    VERSION = VERSION
+    AUTHOR = 'Wilfred Kigenyi'
+    MIN_VERSION = '1.0.0'
+
+    SETTINGS = {
+        'CONNECTION': _setting('CONNECTION', 'Connection'),
+        'CANDIDATE': _setting('CANDIDATE', 'Connection being tested'),
+        'HISTORY': _setting('HISTORY', 'Changes'),
+    }
+
+    def setup_urls(self):
+        """The page for people, and the addresses the page and the storefront use."""
+        from . import views
+
+        return [
+            path('', views.PageView.as_view(), name='page'),
+            path('status/', views.StatusView.as_view(), name='status'),
+            path('connect/', views.ConnectView.as_view(), name='connect'),
+            path('test/', views.CheckView.as_view(), name='test'),
+            path('connection/', views.ConnectionView.as_view(), name='connection'),
+        ]
