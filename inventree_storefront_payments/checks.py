@@ -3,7 +3,7 @@
 import time
 
 from .addresses import same
-from .remote import Failed, Gateway, storefront_reads
+from .remote import Failed, Gateway, storefront_works
 
 PASSED = 'passed'
 WARNING = 'warning'
@@ -57,9 +57,9 @@ class Run:
             ('currency', 'The currency is supported', self.currencies),
             ('methods', 'There is a way to pay', self.methods),
             ('reader', 'The storefront user has the rights it needs', self.rights),
-            ('storefront', 'The storefront reads this connection', self.storefront),
-            ('webhookUrl', 'The gateway reports payments to this storefront', self.webhook_url),
-            ('webhookSecret', 'The storefront accepts the reports', self.webhook_secret),
+            ('storefront', 'The storefront can record payments here', self.storefront),
+            ('webhookUrl', 'The gateway reports payments to this InvenTree', self.webhook_url),
+            ('webhookSecret', 'The reports are signed with this secret', self.webhook_secret),
         ]:
             if stopped:
                 self.results.append({'key': key, 'title': title, 'status': SKIPPED, 'message': ''})
@@ -143,12 +143,15 @@ class Run:
         return f'{user.username}.', False
 
     def storefront(self):
-        """The storefront reads these very details, with its own token."""
-        storefront_reads(self.details)
+        """The storefront reaches this InvenTree, and works as the right user."""
+        from .reports import short_token
+
+        with short_token(self.details['reader']) as token:
+            storefront_works(self.details, token)
         return f'{self.details["storefrontUrl"]}.', False
 
     def webhook_url(self):
-        """The merchant's webhook URL at the gateway is this storefront."""
+        """The merchant's webhook URL at the gateway is this plugin."""
         webhook = self.capabilities.get('webhook') or {}
         expected = webhook_address(self.details)
         if not webhook.get('url'):
@@ -160,7 +163,7 @@ class Run:
         return f'{expected}', False
 
     def webhook_secret(self):
-        """A real webhook arrives, and the storefront finds its signature right."""
+        """A real webhook arrives here, and its signature is right."""
         webhook_id = self.gateway.send_test()
         deadline = time.monotonic() + WEBHOOK_WAIT_SECONDS
         while True:
@@ -173,11 +176,12 @@ class Run:
                 raise Problem("The gateway hasn't sent the test webhook yet. Try again in a minute.")
             time.sleep(WEBHOOK_POLL_SECONDS)
         if sent.get('lastResponseCode') == 400:
-            raise Problem('The storefront refused the test webhook: the webhook secret is not the one the gateway uses.')
+            raise Problem('The test webhook arrived, but the webhook secret is not the one the gateway uses.')
         raise Problem(f"The test webhook didn't arrive: {sent.get('lastError') or 'no reason given'}.")
 
 
 def webhook_address(details):
     """Where the gateway has to report payments."""
-    suffix = f'/{details["accountName"]}' if details['accountName'] else ''
-    return f'{details["storefrontUrl"]}/api/sales/payments/webhook{suffix}'
+    from .plugin import SLUG
+
+    return f'{details["inventreeUrl"]}/plugin/{SLUG}/webhook/'

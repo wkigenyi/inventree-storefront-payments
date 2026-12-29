@@ -1,12 +1,10 @@
 """Calls to the payment gateway and the storefront."""
 
-import hashlib
-import hmac
-import secrets
-
 import requests
 
 TIMEOUT = (5, 10)
+# Recording a payment and shipping a till sale take the storefront several requests to InvenTree.
+RECORD_TIMEOUT = (5, 60)
 
 
 class Failed(Exception):
@@ -17,10 +15,10 @@ class Failed(Exception):
         self.status = status
 
 
-def _call(who, method, url, **kwargs):
+def _call(who, method, url, timeout=TIMEOUT, **kwargs):
     try:
         # No redirects: a key must only reach the address that was entered.
-        response = requests.request(method, url, timeout=TIMEOUT, allow_redirects=False, **kwargs)
+        response = requests.request(method, url, timeout=timeout, allow_redirects=False, **kwargs)
     except requests.exceptions.SSLError as error:
         raise Failed(f"{who}'s certificate isn't valid, so the connection isn't safe.") from error
     except requests.exceptions.RequestException as error:
@@ -51,6 +49,15 @@ class Gateway:
             raise Failed(f'The gateway answered with an error ({status}).', status)
         return body
 
+    def pass_on(self, method, path, params=None, json=None, headers=None):
+        """(status, body) of someone's call, whatever the gateway answers. The caller has checked it."""
+        status, body = _call(
+            'The gateway', method, f'{self.url}{path}', params=params, json=json, headers={**self.headers, **(headers or {})}
+        )
+        if 300 <= status < 400:
+            raise Failed('The gateway redirects. Its address has to be corrected.', status)
+        return status, body
+
     def capabilities(self):
         """What the key can do."""
         body = self._ask('GET', '/api/v1/capabilities', 200)
@@ -67,34 +74,44 @@ class Gateway:
         return self._ask('GET', f'/api/v1/webhooks/{webhook_id}', 200)
 
 
-def proof(secret, connection_id, nonce):
-    """What the storefront answers when it has read this connection. The prefix keeps it from ever being a webhook's signature."""
-    message = f'connection-check:{connection_id}:{nonce}'
-    return hmac.new(secret.encode(), message.encode(), hashlib.sha256).hexdigest()
-
-
-def storefront_reads(details):
-    """Asks the storefront to prove that it reads these details from here. Raises Failed when it doesn't."""
-    nonce = secrets.token_hex(16)
-    suffix = f'/{details["accountName"]}' if details['accountName'] else ''
+def storefront_works(details, token):
+    """The storefront reaches this InvenTree at the address given, and works as the right user."""
     status, body = _call(
         'The storefront',
         'POST',
-        f'{details["storefrontUrl"]}/api/sales/payments/connection-check{suffix}',
-        json={'id': details['id'], 'nonce': nonce},
+        f'{details["storefrontUrl"]}/api/sales/payments/connection-check',
+        json={'server': details['inventreeUrl'], 'token': token},
+        timeout=(5, 25),
     )
     if status == 404:
         raise Failed("The storefront doesn't have this check. It may need updating, or the address is wrong.", status)
     if status == 429:
         raise Failed('The storefront is getting too many checks. Try again in a minute.', status)
-    if status != 200:
+    if status != 200 or body.get('username') != details['readerName']:
         raise Failed(
-            f"The storefront couldn't read the connection from InvenTree ({status}). Check that its InvenTree token "
-            f'belongs to the user {details["readerName"]}.',
+            f"The storefront couldn't work with InvenTree at {details['inventreeUrl']}. Check that this is the address "
+            'people sign in with, and that it can be reached over the internet.',
             status,
         )
-    answer = body.get('proof')
-    if not isinstance(answer, str) or not hmac.compare_digest(
-        answer.encode(), proof(details['webhookSecret'], details['id'], nonce).encode()
-    ):
-        raise Failed('The storefront read another connection than this one. It may be linked to another InvenTree server.')
+
+
+def record_payment(connection, token, reference, session_id):
+    """Has the storefront bring this payment's order up to date with the gateway.
+
+    False when that is done but the sale isn't finished: its stock is still to be shipped.
+    """
+    status, _ = _call(
+        'The storefront',
+        'POST',
+        f'{connection["storefrontUrl"]}/api/sales/payments/report',
+        json={
+            'server': connection['inventreeUrl'],
+            'token': token,
+            'reference': reference,
+            'session': session_id,
+        },
+        timeout=RECORD_TIMEOUT,
+    )
+    if status not in (200, 202):
+        raise Failed(f"The storefront couldn't record the payment {reference} ({status}).", status)
+    return status == 200

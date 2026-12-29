@@ -26,11 +26,26 @@ def clean(value):
         raise ValueError('Enter the whole address, for example https://shop.example.com.')
     if parts.username or parts.password or parts.query or parts.fragment or any(c.isspace() for c in value):
         raise ValueError('Enter only the address: no user name, spaces, ? or #.')
-    if len(value) > 200:
+    # Three of them, and the rest, have to fit in one setting of InvenTree.
+    if len(value) > 140:
         raise ValueError('The address is too long.')
     if parts.scheme == 'http' and not is_nearby(parts.hostname):
         raise ValueError('Use an https:// address.')
     return value
+
+
+def within(address, base):
+    """Whether an address is a page of the site at `base`."""
+    if not isinstance(address, str) or any(c.isspace() or c == '\\' for c in address):
+        return False
+    try:
+        page, site = urlsplit(address), urlsplit(base)
+        return (
+            (page.scheme, page.hostname, page.port, page.username) == (site.scheme, site.hostname, site.port, None)
+            and f'{page.path}/'.startswith(f'{site.path.rstrip("/")}/')
+        )
+    except ValueError:
+        return False
 
 
 def same(first, second):
