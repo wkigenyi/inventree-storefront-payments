@@ -37,6 +37,7 @@ class World:
         self.problem = None
         self.calls = []
         self.storefront_token = case.reader_token
+        self.busy = False
 
     def __call__(self, method, url, headers=None, json=None, **kwargs):
         self.calls.append((method, url))
@@ -70,6 +71,8 @@ class World:
         return response.json() if response.status_code == 200 else {'connection': None, 'candidate': None}
 
     def storefront(self, body):
+        if self.busy:
+            return self.answer(429, {})
         read = self.read_connection()
         for part in (read['candidate'], read['connection']):
             if part and part['id'] == body['id']:
@@ -169,6 +172,12 @@ class PluginTest(InvenTreeAPITestCase):
                 self.assertEqual(self.failed_check(body), check)
                 self.assertFalse(body['testing'])
                 self.assertEqual(self.world.read_connection(), before)
+
+    def test_a_busy_storefront_is_not_blamed_on_the_token(self):
+        self.world.busy = True
+        body = self.connect(422)
+        self.assertEqual(self.failed_check(body), 'storefront')
+        self.assertIn('Try again in a minute', json.dumps(body))
 
     def test_the_storefront_user_needs_its_rights(self):
         self.reader.groups.clear()

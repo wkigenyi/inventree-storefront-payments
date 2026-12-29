@@ -85,6 +85,8 @@ def storefront_reads(details):
     )
     if status == 404:
         raise Failed("The storefront doesn't have this check. It may need updating, or the address is wrong.", status)
+    if status == 429:
+        raise Failed('The storefront is getting too many checks. Try again in a minute.', status)
     if status != 200:
         raise Failed(
             f"The storefront couldn't read the connection from InvenTree ({status}). Check that its InvenTree token "

@@ -34,7 +34,8 @@ signature is right.
 - Only superusers set the connection up. InvenTree's own settings API can't change it, for staff or superusers.
 - The secrets are given only to the storefront's user, with an API token, over https. People see the last four characters.
 - A value changed in the database can't be opened. The state is then `LOCKED`, and the storefront must not take payments.
-- Switching the plugin off takes its addresses away: InvenTree then redirects to its own page.
+- Switching the plugin off takes its addresses away: InvenTree then redirects to its own page. After switching it on or
+  off, restart InvenTree: its processes notice the change one by one, and until then some requests still redirect.
 
 ## Addresses
 
@@ -61,7 +62,10 @@ It asks `GET connection/` with its own token:
 ```
 
 - `state`: `CONNECTED`, `NOT_CONNECTED` (`removed` when someone removed it) or `LOCKED`. Only `CONNECTED` takes payments.
-  `403`: this user is not the storefront's. A redirect or a page in place of JSON: the plugin is not installed or is off.
+  `403` with JSON: this user is not the storefront's.
+- **A redirect, or a page in place of JSON:** ask InvenTree's `GET /api/plugins/storefront-payments/` with the same token.
+  `404`: never installed. `active: false`: switched off, so no payments, and never simulated ones. `active: true`:
+  InvenTree is still catching up; use the last connection read and try again.
 - `candidate` is there while new details are tested, for at most two minutes: `{"id", "webhookSecret", "expiresAt"}`.
 - **`webhook.test` events:** while there is a candidate, check them with the **candidate's secret only**. The current
   secret must not pass, or a wrong new one would go unnoticed. Read it fresh, not from a cache.
