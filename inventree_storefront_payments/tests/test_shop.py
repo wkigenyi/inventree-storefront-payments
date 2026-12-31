@@ -234,6 +234,13 @@ class ShopTest(InvenTreeAPITestCase):
         # The longest there can be still fits in a setting.
         self.assertEqual(put(name='é' * 100, phone='1' * 30, email=f'{"a" * 60}@{"b" * 60}.com').status_code, 200)
 
+    def test_staff_can_tell_whether_there_is_a_shop(self):
+        clerk = self.client_class()
+        clerk.force_login(get_user_model().objects.create_user('clerk', password='x'))
+        for enabled in (True, False):
+            store.save_shop({'enabled': enabled})
+            self.assertEqual(clerk.get(f'/plugin/{SLUG}/summary/').json()['shop'], {'enabled': enabled})
+
     def test_setting_the_shop_up_does_not_lock_payments(self):
         self.assertEqual(store.state(), (store.NOT_CONNECTED, None, False))
 

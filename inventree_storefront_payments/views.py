@@ -166,7 +166,13 @@ class SummaryView(PluginView):
         """The state, and whether the money is real."""
         state, connection, removed = store.state()
         shown = connection and {key: connection[key] for key in ('id', 'merchantCode', 'environment', 'storefrontUrl')}
-        return Response({'state': state, 'removed': removed, 'connection': shown})
+        return Response({
+            'state': state,
+            'removed': removed,
+            'connection': shown,
+            # That it is here tells storefronts that this version has a public shop.
+            'shop': {'enabled': store.shop()['enabled']},
+        })
 
 
 class GatewayView(PluginView):
