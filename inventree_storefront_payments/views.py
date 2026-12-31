@@ -171,7 +171,8 @@ class SummaryView(PluginView):
             'removed': removed,
             'connection': shown,
             # That it is here tells storefronts that this version has a public shop.
-            'shop': {'enabled': store.shop()['enabled']},
+            # The customer lets them find its orders: none before the first one.
+            'shop': {'enabled': store.shop()['enabled'], 'customer': store.checkout()['customer']},
         })
 
 

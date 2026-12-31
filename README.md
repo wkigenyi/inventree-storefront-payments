@@ -77,12 +77,13 @@ It calls InvenTree as the person signed in to it, with their API token.
 ```json
 {"state": "CONNECTED", "removed": false,
  "connection": {"id": "…", "merchantCode": "shop", "environment": "TEST", "storefrontUrl": "https://shop.example.com"},
- "shop": {"enabled": true}}
+ "shop": {"enabled": true, "customer": 12}}
 ```
 
 - `state`: `CONNECTED`, `NOT_CONNECTED` (`removed` when there was a connection before) or `LOCKED`. Only `CONNECTED`
   takes payments.
-- `shop`: whether the [public shop](#the-public-shop) is on. Missing before 0.3.
+- `shop`: whether the [public shop](#the-public-shop) is on. Missing before 0.3. `customer` is the one that all its orders
+  are for, `null` until the first order.
 - **A redirect, or a page in place of JSON:** ask InvenTree's `GET /api/plugins/storefront-payments/` with the same token.
   `404`: never installed. `active: false`: switched off, so no payments, and never simulated ones. `active: true`:
   InvenTree is still catching up, or has version 0.1.

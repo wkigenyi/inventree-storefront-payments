@@ -172,6 +172,8 @@ class OrdersTest(InvenTreeAPITestCase):
         bought = self.buy()
         order = self.order(bought)
         self.assertEqual((order.status, order.total_price.amount, order.currency), (SalesOrderStatus.IN_PROGRESS.value, 29000, 'UGX'))
+        # Staff apps list the shop's orders by their customer.
+        self.assertEqual(self.client.get(f'/plugin/{SLUG}/summary/').json()['shop'], {'enabled': True, 'customer': order.customer_id})
         self.assertEqual(self.free(self.coffee), 3)
         self.assertEqual((order.contact.name, order.contact.phone, order.contact.email),
                          ('Sarah N.', '+256772123456', 'sarah@example.com'))

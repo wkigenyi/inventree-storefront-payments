@@ -259,7 +259,7 @@ class ShopTest(InvenTreeAPITestCase):
         clerk.force_login(get_user_model().objects.create_user('clerk', password='x'))
         for enabled in (True, False):
             store.save_shop({'enabled': enabled})
-            self.assertEqual(clerk.get(f'/plugin/{SLUG}/summary/').json()['shop'], {'enabled': enabled})
+            self.assertEqual(clerk.get(f'/plugin/{SLUG}/summary/').json()['shop'], {'enabled': enabled, 'customer': None})
 
     def test_setting_the_shop_up_does_not_lock_payments(self):
         self.assertEqual(store.state(), (store.NOT_CONNECTED, None, False))
