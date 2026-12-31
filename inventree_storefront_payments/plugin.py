@@ -52,6 +52,13 @@ class StorefrontPaymentsPlugin(SettingsMixin, UrlsMixin, InvenTreePlugin):
         'AREAS': _setting('AREAS', 'Online shop: delivery areas'),
     }
 
+    def __init__(self):
+        """Has buyers told when their orders change."""
+        super().__init__()
+        from .mails import watch
+
+        watch()
+
     def setup_urls(self):
         """The page for people, and the addresses the page, the storefront and the gateway use."""
         from InvenTree.permissions import auth_exempt

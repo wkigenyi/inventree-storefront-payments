@@ -18,7 +18,7 @@ from rest_framework.response import Response
 from rest_framework.throttling import AnonRateThrottle
 from rest_framework.views import APIView
 
-from . import catalogue, orders, store
+from . import catalogue, mails, orders, store
 from .addresses import clean
 from .remote import Failed
 from .views import PluginView
@@ -83,6 +83,8 @@ class InfoView(ShopView):
             'areas': store.areas() if ordering else [],
             'pickup': {'place': checkout['pickupPlace']} if ordering and checkout['pickup'] else None,
             'holdMinutes': checkout['holdMinutes'],
+            # Whether buyers who give an address hear about their order.
+            'emails': ordering and mails.sending(),
         })
 
 
@@ -257,6 +259,8 @@ def describe():
             'hasKey': bool(store.checkout()['keyHash']),
         },
         'areas': store.areas(),
+        # Whether InvenTree itself can send mail.
+        'mail': mails.configured(),
         # Why orders can't be placed. Empty when they can.
         'missing': orders.ready(),
     }
@@ -321,11 +325,13 @@ def read_checkout(data):
                 changed[name] = data[name]
             else:
                 errors[name] = f'Enter a whole number from {least} to {most}.'
-    if 'pickup' in data:
-        if isinstance(data['pickup'], bool):
-            changed['pickup'] = data['pickup']
+    for name in ('pickup', 'emails'):
+        if name not in data:
+            continue
+        if isinstance(data[name], bool):
+            changed[name] = data[name]
         else:
-            errors['pickup'] = 'Choose yes or no.'
+            errors[name] = 'Choose yes or no.'
     if 'pickupPlace' in data:
         place = line(data['pickupPlace'], 100)
         if place is None:

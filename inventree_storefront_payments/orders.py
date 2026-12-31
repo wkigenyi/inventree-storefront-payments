@@ -467,19 +467,66 @@ def show(order):
         'total': Decimal(_amount(order)),
         'payUntil': mark['until'],
         'placedAt': mark['placedAt'],
+        'shipments': [] if mark['pickup'] else [
+            {
+                'sentAt': shipment.shipment_date.isoformat(),
+                'deliveredAt': shipment.delivery_date.isoformat() if shipment.delivery_date else None,
+                'tracking': shipment.tracking_number,
+                'link': web_link(shipment.link),
+            }
+            for shipment in sent_shipments(order)
+        ],
     }
 
 
-def _state(order, attempt):
-    """UNPAID, PAYING, PAID, SENT, CANCELLED, REFUND, PART_PAID, or UNKNOWN while the gateway doesn't answer."""
+def sent_shipments(order):
+    """What has left, oldest first."""
+    return list(order.shipments.filter(shipment_date__isnull=False).order_by('shipment_date', 'pk'))
+
+
+def all_sent(order):
+    """Whether nothing is left to send. From the shipments: InvenTree brings the lines up to date later."""
     from order.status_codes import SalesOrderStatus
 
     if order.status in (SalesOrderStatus.SHIPPED.value, SalesOrderStatus.COMPLETE.value):
-        return 'SENT'
+        return True
+    return all(
+        sum(allocation.quantity for allocation in line.allocations.all() if allocation.shipment and allocation.shipment.shipment_date)
+        >= line.quantity
+        for line in order.lines.select_related('part').prefetch_related('allocations__shipment')
+        if not (line.part and line.part.virtual)
+    )
+
+
+def web_link(link):
+    """Staff can type anything as a shipment's link."""
+    return link if re.match(r'https?://', link or '') else ''
+
+
+def _progress(order):
+    """How far a paid order has got: PREPARING, PART_SENT, SENT, DELIVERED, or None before any of it."""
+    sent = sent_shipments(order)
+    if not sent:
+        return 'PREPARING' if order.allocations().filter(shipment__isnull=False).exists() else None
+    if not all_sent(order):
+        return 'PART_SENT'
+    return 'DELIVERED' if all(shipment.delivery_date for shipment in sent) else 'SENT'
+
+
+def _state(order, attempt):
+    """How it stands: UNPAID, PAYING, PART_PAID, PAID or how far it got since, CANCELLED, REFUND, or UNKNOWN.
+
+    UNKNOWN is while the gateway doesn't answer.
+    """
+    from order.status_codes import SalesOrderStatus
+
+    if order.status in (SalesOrderStatus.SHIPPED.value, SalesOrderStatus.COMPLETE.value):
+        # Staff can finish an order without a shipment.
+        return 'DELIVERED' if _progress(order) == 'DELIVERED' else 'SENT'
     cancelled = order.status == SalesOrderStatus.CANCELLED.value
     received = _received(order)
     if received:
-        return 'REFUND' if cancelled else 'PAID' if received >= _amount(order) else 'PART_PAID'
+        return 'REFUND' if cancelled else (_progress(order) or 'PAID') if received >= _amount(order) else 'PART_PAID'
     asked = _time((attempt or {}).get('requestedAt'))
     late = _now() - asked > datetime.timedelta(seconds=LATE_SECONDS)
     if attempt is None or (cancelled and (late or attempt['status'] == 'FAILED')):
@@ -624,6 +671,11 @@ def _digest(kind, value):
 def _token(order_id, checkout):
     """The secret in the buyer's link. Worked out again each time, so the database alone doesn't tell it."""
     return f'{order_id}-{store.keyed("shop-order", f"{order_id}:{checkout}")[:32]}'
+
+
+def token_of(order):
+    """The secret in the link to an order that was bought in the shop."""
+    return _token(order.pk, order.metadata[MARK]['checkout'])
 
 
 def _iso(moment):

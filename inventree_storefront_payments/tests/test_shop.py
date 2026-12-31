@@ -244,7 +244,7 @@ class ShopTest(InvenTreeAPITestCase):
         self.assertEqual(self.read('info/'), {
             'name': 'Coffee Shop', 'currency': 'UGX', 'phone': '0772 000 000', 'email': 'hello@example.com',
             # No gateway is connected, so there is nothing to order.
-            'ordering': False, 'test': False, 'areas': [], 'pickup': None, 'holdMinutes': 30,
+            'ordering': False, 'test': False, 'areas': [], 'pickup': None, 'holdMinutes': 30, 'emails': False,
         })
         self.assertEqual(self.read(f'products/{self.coffee.pk}/')['stock'], {'state': 'LOW', 'left': 43})
         wrong = put(enabled='yes', name='x' * 101, email='nobody', lowStock=-1, phone=5)

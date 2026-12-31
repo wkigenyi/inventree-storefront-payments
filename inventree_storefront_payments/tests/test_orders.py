@@ -66,9 +66,8 @@ class Gateway:
         return response
 
 
-@override_settings(PLUGIN_TESTING_SETUP=True)
-class OrdersTest(InvenTreeAPITestCase):
-    """Orders through the addresses that the shop's server uses."""
+class ShopTestCase(InvenTreeAPITestCase):
+    """A shop that takes orders, and a buyer."""
 
     superuser = True
 
@@ -165,6 +164,11 @@ class OrdersTest(InvenTreeAPITestCase):
 
     def planned(self, task):
         return [ast.literal_eval(row.args) for row in Schedule.objects.filter(func=getattr(orders, task))]
+
+
+@override_settings(PLUGIN_TESTING_SETUP=True)
+class OrdersTest(ShopTestCase):
+    """Orders through the addresses that the shop's server uses."""
 
     # Placing
 

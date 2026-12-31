@@ -141,7 +141,7 @@ superusers' two.
 | `POST orders/` | shop key | places an order and opens its payment page |
 | `GET orders/{token}/` | shop key | an order, for its buyer |
 | `POST orders/{token}/pay/` | shop key | `{pay}`: its payment page, or a new one when that ran out |
-| `GET`, `PUT settings/` | superuser | `enabled`, `name`, `phone`, `email`, `lowStock`, `address`, `areas` (`name`, `fee`), `pickup`, `pickupPlace`, `holdMinutes`, `perVisitor`, `perPhone`, `perShop`; what isn't sent stays |
+| `GET`, `PUT settings/` | superuser | `enabled`, `name`, `phone`, `email`, `lowStock`, `address`, `areas` (`name`, `fee`), `pickup`, `pickupPlace`, `emails`, `holdMinutes`, `perVisitor`, `perPhone`, `perShop`; what isn't sent stays |
 | `POST key/` | superuser | makes a new shop key, shown this once; the old one stops working |
 
 ```json
@@ -177,8 +177,10 @@ visitor's own address as `visitor`.
   no order was kept. `429`: too many unpaid orders. `503`: orders can't be placed. `502`: the gateway didn't answer.
 - A quote's lines have a `problem` when they can't be bought: `SHORT` with the number `left`, or `GONE`.
 - The gateway sends the buyer back to `{shop's address}/orders/{token}`. **Coming back proves nothing**: show the order's
-  `state`, for which the gateway is asked. `UNPAID`, `PAYING` (a payment waits for approval), `PAID`, `PART_PAID`, `SENT`,
-  `CANCELLED`, `REFUND` (money came for a cancelled order) or `UNKNOWN` (the gateway doesn't answer).
+  `state`, for which the gateway is asked. `UNPAID`, `PAYING` (a payment waits for approval), `PART_PAID`, `PAID`, `PREPARING` (in a
+  shipment), `PART_SENT`, `SENT`, `DELIVERED` (each shipment has a delivery date), `CANCELLED`, `REFUND` (money came for a cancelled order) or `UNKNOWN` (the gateway doesn't answer).
+- `shipments` has what was sent: `sentAt`, `deliveredAt`, `tracking` and `link`, from InvenTree's own shipments. Empty for a
+  pickup.
 - The order's page shows nothing personal, because its link may be passed on.
 
 What happens in InvenTree:
@@ -191,6 +193,10 @@ What happens in InvenTree:
 - **Payments are recorded** by the storefront, as for any order. The attempt is on the order's metadata under
   `depot_ledger_mobile_money` before the gateway is asked, in the storefront's own format: the two have to agree on it.
 - **Money can still come for a cancelled order**, up to two days later. The storefront shows it, to be given back.
+- **Buyers who gave an address get an email** when their order is paid, when a shipment is sent (not for a pickup), and when an
+  order is cancelled after it was paid. Never before a payment: anyone can type anyone's address. They go out with
+  InvenTree's own mail settings, and replies go to the shop's email. InvenTree keeps a copy of all mail it sends, with the
+  address and the order's link: see who may read *Email messages* in its admin. Without a mail server nothing is sent, nor later.
 - All orders are for one customer, "Online customer", each with a contact and address of its own. These are deleted 30 days
   after an order was cancelled without a payment, and are kept out of InvenTree's history of changes.
 

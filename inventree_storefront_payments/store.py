@@ -43,7 +43,7 @@ SHOP_DEFAULTS = {
 
 CHECKOUT_DEFAULTS = {
     'address': '', 'keyHash': '', 'keyAt': None, 'holdMinutes': 30, 'perVisitor': 20, 'perPhone': 3, 'perShop': 50,
-    'pickup': True, 'pickupPlace': '',
+    'pickup': True, 'pickupPlace': '', 'emails': True,
     # The InvenTree company that online orders are for.
     'customer': None,
 }
@@ -67,6 +67,12 @@ def _config():
     from .plugin import SLUG
 
     return registry.get_plugin_config(SLUG)
+
+
+def active():
+    """Whether the plugin is switched on. A worker may still have its code when it isn't."""
+    config = _config()
+    return bool(config and config.active)
 
 
 def _derived(purpose):

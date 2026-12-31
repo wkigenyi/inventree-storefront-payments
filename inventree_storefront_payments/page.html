@@ -78,6 +78,8 @@
   <select id="pickup" name="pickup"><option value="true">Yes, free</option><option value="false">No, only delivery</option></select>
   <label for="pickupPlace">Where to pick up <small>shown to buyers</small></label>
   <input id="pickupPlace" name="pickupPlace" maxlength="100">
+  <label for="emails">Emails to buyers <small id="mailState">when an order is paid, sent, or cancelled after it was paid</small></label>
+  <select id="emails" name="emails"><option value="true">Yes</option><option value="false">No</option></select>
   <label for="holdMinutes">Minutes to pay <small>an unpaid order holds its stock this long, then it is cancelled</small></label>
   <input id="holdMinutes" name="holdMinutes" type="number" min="10" max="180">
   <label for="perVisitor">Unpaid orders at once, per visitor</label>
@@ -193,11 +195,12 @@ function showShop(data, fill) {
   $("shopState").textContent = `${data.shop.enabled ? "On" : "Off"}. ${data.published} published in ${data.currency}.${data.leftOut.length ? " Tagged, but not shown:" : ""}`
   $("leftOut").replaceChildren(...data.leftOut.map((part) => el("li", `${part.name}: ${why[part.reason]}`)))
   $("orderState").textContent = data.missing.length ? `Orders can't be placed: ${data.missing.map((code) => lacks[code]).join("; ")}.` : "Orders can be placed."
+  if (!data.mail) $("mailState").textContent = "none are sent: InvenTree has no mail server set up"
   hasKey = data.checkout.hasKey
   $("keyState").textContent = hasKey ? `Made ${when(data.checkout.keyAt)}.` : "There is none yet."
   if (!fill) return
   for (const k of ["enabled", "name", "phone", "email", "lowStock"]) $(k).value = String(data.shop[k])
-  for (const k of ["address", "pickup", "pickupPlace", ...numbers.slice(1)]) $(k).value = String(data.checkout[k])
+  for (const k of ["address", "pickup", "pickupPlace", "emails", ...numbers.slice(1)]) $(k).value = String(data.checkout[k])
   $("areas").value = data.areas.map((area) => `${area.name} = ${area.fee}`).join("\n")
 }
 function readAreas(text) {
@@ -222,7 +225,7 @@ $("shopForm").addEventListener("submit", async (event) => {
   if (button) button.disabled = true
   const sent = Object.fromEntries(new FormData($("shopForm")))
   const data = await ask("PUT", "shop/settings/", {
-    ...sent, enabled: sent.enabled === "true", pickup: sent.pickup === "true", areas: readAreas(sent.areas),
+    ...sent, enabled: sent.enabled === "true", pickup: sent.pickup === "true", emails: sent.emails === "true", areas: readAreas(sent.areas),
     ...Object.fromEntries(numbers.map((k) => [k, sent[k] === "" ? null : Number(sent[k])])),
   })
   if (button) button.disabled = false
