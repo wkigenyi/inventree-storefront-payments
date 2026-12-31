@@ -121,21 +121,27 @@ that works until the answer:
 
 ## The public shop
 
-For an online shop that people visit without signing in. It is off until a superuser switches it on, on the plugin's page.
-So far it is a catalogue to look at: orders and payments from it are still to come.
+For an online shop where people look, order and pay without signing in. It is off until a superuser switches it on, on the
+plugin's page. Without the rest of the settings it is a catalogue to look at; the page says what is missing for orders.
 
 **What is in it:** active, salable parts with the tag `shop` and a sale price in InvenTree's default currency (or in one
 InvenTree has an exchange rate for). Templates are left out. The page lists tagged parts that aren't shown, and why.
 
-Under `/plugin/storefront-payments/shop/`. Every address but the last answers `404` while the shop is off.
+Under `/plugin/storefront-payments/shop/`. Every address answers `404` while the shop is off, but for the
+superusers' two.
 
 | | Who | |
 | --- | --- | --- |
-| `GET info/` | anyone | `name`, `currency`, `phone`, `email` |
+| `GET info/` | anyone | `name`, `currency`, `phone`, `email`; `ordering`: whether orders can be placed, and then `areas` (`id`, `name`, `fee`), `pickup` (`place`, or null), `holdMinutes` and `test`: whether payments are only tests |
 | `GET products/` | anyone | `?search=&category=&sort=name\|price-asc\|price-desc&page=&pageSize=` (24, at most 100); answers `products`, `total`, `page`, `pageCount`, `categories` |
 | `GET products/{id}/` | anyone | one product |
 | `GET images/{id}/` | anyone | its main image; `?size=small` for 256 pixels |
-| `GET`, `PUT settings/` | superuser | `enabled`, `name`, `phone`, `email`, `lowStock`; what isn't sent stays |
+| `POST quote/` | shop key | what a cart costs with delivery |
+| `POST orders/` | shop key | places an order and opens its payment page |
+| `GET orders/{token}/` | shop key | an order, for its buyer |
+| `POST orders/{token}/pay/` | shop key | `{pay}`: its payment page, or a new one when that ran out |
+| `GET`, `PUT settings/` | superuser | `enabled`, `name`, `phone`, `email`, `lowStock`, `address`, `areas` (`name`, `fee`), `pickup`, `pickupPlace`, `holdMinutes`, `perVisitor`, `perPhone`, `perShop`; what isn't sent stays |
+| `POST key/` | superuser | makes a new shop key, shown this once; the old one stops working |
 
 ```json
 {"id": 7, "name": "Coffee", "description": "…", "category": {"id": 2, "name": "Drinks"}, "units": "",
@@ -145,12 +151,47 @@ Under `/plugin/storefront-payments/shop/`. Every address but the last answers `4
 
 - **Nothing else of a part is shown**: no internal number, cost, supplier, location, notes, parameters or exact stock.
   `stock` is `IN_STOCK`, `LOW` with the number left, or `OUT`. Keywords help the search but are not shown.
-- **Stock** leaves out what is promised to sales and build orders, what has expired (unless InvenTree sells expired
+- **Stock** leaves out what is promised to sales, build and transfer orders, what has expired (unless InvenTree sells expired
   stock), and items with serial numbers, which somebody has to choose.
 - **`prices`** hold from their quantity up; below the first one, the first one holds.
 - **Images** are relative to `shop/`. JPEG, PNG, WebP and GIF only: an SVG can hold a script.
 - **Delay:** changes show within half a minute, images within an hour unless replaced. Switching off works at once.
 - **Limit:** 1,200 requests a minute per address. A shop's server should keep what it reads for a minute.
+
+### Orders
+
+The shop's own server places them, never the browser: it sends the **shop key** as `X-Shop-Key`, and with an order the
+visitor's own address as `visitor`.
+
+```json
+{"checkout": "a random id of 20 to 64 letters, digits, - or _", "visitor": "41.210.1.2",
+ "items": [{"product": 7, "quantity": 2}], "area": 1, "line1": "Plot 5", "line2": "", "note": "",
+ "name": "Sarah N.", "phone": "0772 123456", "email": "", "total": 29000}
+```
+
+- `area: null` is pickup, without an address. `total` is what the buyer agreed to; prices are never taken from the shop.
+- `201 {token, reference, pay, detail}`: send the buyer to `pay`. It is null, with the reason in `detail`, when the gateway
+  didn't answer; the order can then be paid from its page. The same `checkout` gives the same order, however often it is sent.
+- `400 {errors}` by field. `409 {quote}`: a price or the stock changed, or `total` is wrong. `422`: this can't be paid, and
+  no order was kept. `429`: too many unpaid orders. `503`: orders can't be placed. `502`: the gateway didn't answer.
+- A quote's lines have a `problem` when they can't be bought: `SHORT` with the number `left`, or `GONE`.
+- The gateway sends the buyer back to `{shop's address}/orders/{token}`. **Coming back proves nothing**: show the order's
+  `state`, for which the gateway is asked. `UNPAID`, `PAYING` (a payment waits for approval), `PAID`, `PART_PAID`, `SENT`,
+  `CANCELLED`, `REFUND` (money came for a cancelled order) or `UNKNOWN` (the gateway doesn't answer).
+- The order's page shows nothing personal, because its link may be passed on.
+
+What happens in InvenTree:
+
+- **An order takes its stock at once**, by allocating it, oldest first. Two people can't buy the same last item. InvenTree's
+  own screens don't wait for the shop, though: staff who allocate the same item in the same instant may still get it too.
+- **Unpaid orders are cancelled** after the minutes set, which frees the stock. The gateway is asked first: an order that is
+  being paid, or may be paid because the gateway doesn't answer, is kept. So is one with a payment recorded, or that staff
+  began to send. InvenTree's background worker does this.
+- **Payments are recorded** by the storefront, as for any order. The attempt is on the order's metadata under
+  `depot_ledger_mobile_money` before the gateway is asked, in the storefront's own format: the two have to agree on it.
+- **Money can still come for a cancelled order**, up to two days later. The storefront shows it, to be given back.
+- All orders are for one customer, "Online customer", each with a contact and address of its own. These are deleted 30 days
+  after an order was cancelled without a payment, and are kept out of InvenTree's history of changes.
 
 ## Development
 

@@ -16,7 +16,14 @@ from rest_framework.throttling import SimpleRateThrottle
 from common.settings import set_global_setting
 from company.models import Company
 from InvenTree.unit_test import InvenTreeAPITestCase
-from order.models import SalesOrder, SalesOrderAllocation, SalesOrderLineItem
+from order.models import (
+    SalesOrder,
+    SalesOrderAllocation,
+    SalesOrderLineItem,
+    TransferOrder,
+    TransferOrderAllocation,
+    TransferOrderLineItem,
+)
 from part.models import Part, PartCategory
 from plugin.models import PluginSetting
 from plugin.registry import registry
@@ -34,10 +41,15 @@ class ShopTest(InvenTreeAPITestCase):
 
     superuser = True
 
-    def setUp(self):
-        super().setUp()
+    @classmethod
+    def setUpTestData(cls):
+        """Once for all: InvenTree loads every plugin again each time one is switched on."""
+        super().setUpTestData()
         set_global_setting('ENABLE_PLUGINS_URL', True)
         registry.set_plugin_state(SLUG, True)
+
+    def setUp(self):
+        super().setUp()
         set_global_setting('CURRENCY_CODES', 'UGX,USD,KES')
         set_global_setting('INVENTREE_DEFAULT_CURRENCY', 'UGX')
         cache.clear()
@@ -127,6 +139,11 @@ class ShopTest(InvenTreeAPITestCase):
         self.assertEqual(stock(), {'state': 'OUT'})
         allocation.delete()
         self.assertEqual(stock(), {'state': 'IN_STOCK'})
+        transfer = TransferOrder.objects.create(reference='TO-9001')
+        moved = TransferOrderLineItem.objects.create(order=transfer, part=self.coffee, quantity=41)
+        promised = TransferOrderAllocation.objects.create(line=moved, item=item, quantity=41)
+        self.assertEqual(stock(), {'state': 'LOW', 'left': 2})
+        promised.delete()
         item.quantity = Decimal('0.5')
         item.save()
         self.assertEqual(stock(), {'state': 'OUT'})
@@ -224,8 +241,11 @@ class ShopTest(InvenTreeAPITestCase):
         answer = put(name=' Coffee Shop ', phone='0772 000 000', email='hello@example.com', lowStock=43)
         self.assertEqual(answer.status_code, 200, answer.content)
         self.assertEqual((answer.json()['published'], answer.json()['leftOut']), (1, []))
-        self.assertEqual(self.read('info/'), {'name': 'Coffee Shop', 'currency': 'UGX', 'phone': '0772 000 000',
-                                              'email': 'hello@example.com'})
+        self.assertEqual(self.read('info/'), {
+            'name': 'Coffee Shop', 'currency': 'UGX', 'phone': '0772 000 000', 'email': 'hello@example.com',
+            # No gateway is connected, so there is nothing to order.
+            'ordering': False, 'test': False, 'areas': [], 'pickup': None, 'holdMinutes': 30,
+        })
         self.assertEqual(self.read(f'products/{self.coffee.pk}/')['stock'], {'state': 'LOW', 'left': 43})
         wrong = put(enabled='yes', name='x' * 101, email='nobody', lowStock=-1, phone=5)
         self.assertEqual((wrong.status_code, set(wrong.json()['errors'])),

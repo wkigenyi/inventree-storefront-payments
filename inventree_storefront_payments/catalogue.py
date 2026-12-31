@@ -46,6 +46,20 @@ def everything():
     return found
 
 
+def fresh(ids):
+    """These products as they are this moment, for an order."""
+    return _load(currency(), ids)
+
+
+def price_for(product, quantity):
+    """The price of one when buying this many. Below the first quantity the first price holds, as in InvenTree."""
+    price = product['prices'][0]['price']
+    for entry in product['prices']:
+        if entry['quantity'] <= quantity:
+            price = entry['price']
+    return price
+
+
 def find(product_id):
     """One published product, or None."""
     return next((product for product in everything() if product['id'] == product_id), None)
@@ -149,8 +163,9 @@ def _tagged():
     return Part.objects.filter(tags__name__iexact=TAG).distinct()
 
 
-def _load(code):
-    parts = _tagged().filter(active=True, salable=True, is_template=False)
+def _load(code, ids=None):
+    tagged = _tagged() if ids is None else _tagged().filter(pk__in=ids)
+    parts = tagged.filter(active=True, salable=True, is_template=False)
     free = _free_stock(parts)
     products = []
     for part in parts.select_related('category').prefetch_related('salepricebreaks'):
@@ -198,16 +213,12 @@ def _prices(part, code):
     return sorted(own or converted, key=lambda entry: entry['quantity'])
 
 
-def _free_stock(parts):
-    """Stock that can be sold online, by part: here, not promised to an order, and without serial numbers.
+def sellable(parts):
+    """The stock items that can be sold online: here, not expired, and without serial numbers.
 
     Somebody has to choose a serial number, so those are not sold online.
     """
-    from build.models import BuildItem
-    from build.status_codes import BuildStatusGroups
     from common.settings import get_global_setting
-    from order.models import SalesOrderAllocation
-    from order.status_codes import SalesOrderStatusGroups
     from stock.models import StockItem
 
     ids = parts.order_by().values('pk')
@@ -216,6 +227,17 @@ def _free_stock(parts):
     )
     if not get_global_setting('STOCK_ALLOW_EXPIRED_SALE') and get_global_setting('STOCK_ENABLE_EXPIRY'):
         items = items.exclude(StockItem.get_expired_filter())
+    return items
+
+
+def _free_stock(parts):
+    """Stock that can be sold online and isn't promised to an order, by part."""
+    from build.models import BuildItem
+    from build.status_codes import BuildStatusGroups
+    from order.models import SalesOrderAllocation, TransferOrderAllocation
+    from order.status_codes import SalesOrderStatusGroups, TransferOrderStatusGroups
+
+    items = sellable(parts)
     kept = items.order_by().values('pk')
     free = defaultdict(Decimal)
 
@@ -227,6 +249,12 @@ def _free_stock(parts):
     add(
         SalesOrderAllocation.objects.filter(
             item__in=kept, line__order__status__in=SalesOrderStatusGroups.OPEN, shipment__shipment_date=None
+        ).order_by().values_list('item__part').annotate(total=Sum('quantity')),
+        -1,
+    )
+    add(
+        TransferOrderAllocation.objects.filter(
+            item__in=kept, line__order__status__in=TransferOrderStatusGroups.OPEN
         ).order_by().values_list('item__part').annotate(total=Sum('quantity')),
         -1,
     )

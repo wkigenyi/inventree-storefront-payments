@@ -113,10 +113,15 @@ class PluginTest(InvenTreeAPITestCase):
 
     superuser = True
 
-    def setUp(self):
-        super().setUp()
+    @classmethod
+    def setUpTestData(cls):
+        """Once for all: InvenTree loads every plugin again each time one is switched on."""
+        super().setUpTestData()
         set_global_setting('ENABLE_PLUGINS_URL', True)
         registry.set_plugin_state(SLUG, True)
+
+    def setUp(self):
+        super().setUp()
         set_global_setting('CURRENCY_CODES', 'UGX,USD,KES')
         set_global_setting('INVENTREE_DEFAULT_CURRENCY', 'UGX')
         users = get_user_model().objects

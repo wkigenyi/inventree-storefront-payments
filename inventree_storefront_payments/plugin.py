@@ -48,6 +48,8 @@ class StorefrontPaymentsPlugin(SettingsMixin, UrlsMixin, InvenTreePlugin):
         'CANDIDATE': _setting('CANDIDATE', 'Connection being tested'),
         'HISTORY': _setting('HISTORY', 'Changes'),
         'SHOP': _setting('SHOP', 'Online shop'),
+        'CHECKOUT': _setting('CHECKOUT', 'Online shop: orders'),
+        'AREAS': _setting('AREAS', 'Online shop: delivery areas'),
     }
 
     def setup_urls(self):
@@ -71,5 +73,11 @@ class StorefrontPaymentsPlugin(SettingsMixin, UrlsMixin, InvenTreePlugin):
             path('shop/products/', auth_exempt(shop.ProductsView.as_view()), name='shop-products'),
             path('shop/products/<int:product>/', auth_exempt(shop.ProductView.as_view()), name='shop-product'),
             path('shop/images/<int:product>/', auth_exempt(shop.ImageView.as_view()), name='shop-image'),
+            # Orders: only for the shop's own server, which has the shop key.
+            path('shop/quote/', auth_exempt(shop.QuoteView.as_view()), name='shop-quote'),
+            path('shop/orders/', auth_exempt(shop.OrdersView.as_view()), name='shop-orders'),
+            path('shop/orders/<str:token>/', auth_exempt(shop.OrderView.as_view()), name='shop-order'),
+            path('shop/orders/<str:token>/pay/', auth_exempt(shop.PayView.as_view()), name='shop-order-pay'),
+            path('shop/key/', shop.ShopKeyView.as_view(), name='shop-key'),
             path('shop/settings/', shop.ShopSettingsView.as_view(), name='shop-settings'),
         ]
