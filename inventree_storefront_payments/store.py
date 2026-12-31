@@ -22,6 +22,7 @@ from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 CONNECTION = 'CONNECTION'
 CANDIDATE = 'CANDIDATE'
 HISTORY = 'HISTORY'
+SHOP = 'SHOP'
 
 NOT_CONNECTED = 'NOT_CONNECTED'
 CONNECTED = 'CONNECTED'
@@ -32,6 +33,9 @@ MAX_LENGTH = 2000
 HISTORY_ENTRIES = 10
 # How long a test may take. After that its candidate is worth nothing.
 CANDIDATE_SECONDS = 120
+SHOP_DEFAULTS = {
+    'enabled': False, 'name': '', 'phone': '', 'email': '', 'lowStock': 5, 'changedAt': None, 'changedBy': '',
+}
 
 
 class Locked(Exception):
@@ -187,6 +191,25 @@ def remove(by):
         _write(CONNECTION, {'removed': True})
         _write(CANDIDATE, None)
         _log(by, 'Removed the connection')
+
+
+def shop():
+    """The online shop's settings. Off until someone switches it on, and when they can't be opened."""
+    try:
+        stored = _read(SHOP) or {}
+    except Locked:
+        stored = {}
+    return {**SHOP_DEFAULTS, **stored}
+
+
+def save_shop(changed):
+    """Changes some of the online shop's settings.
+
+    Not told in the history: that is the connection's, and `state` takes a history without a
+    connection for one that was tampered with.
+    """
+    with _exclusive():
+        _write(SHOP, {**shop(), **changed})
 
 
 def history():

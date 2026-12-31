@@ -47,13 +47,14 @@ class StorefrontPaymentsPlugin(SettingsMixin, UrlsMixin, InvenTreePlugin):
         'CONNECTION': _setting('CONNECTION', 'Connection'),
         'CANDIDATE': _setting('CANDIDATE', 'Connection being tested'),
         'HISTORY': _setting('HISTORY', 'Changes'),
+        'SHOP': _setting('SHOP', 'Online shop'),
     }
 
     def setup_urls(self):
         """The page for people, and the addresses the page, the storefront and the gateway use."""
         from InvenTree.permissions import auth_exempt
 
-        from . import views
+        from . import shop, views
 
         return [
             path('', views.PageView.as_view(), name='page'),
@@ -65,4 +66,10 @@ class StorefrontPaymentsPlugin(SettingsMixin, UrlsMixin, InvenTreePlugin):
             path('gateway/', views.GatewayView.as_view(), name='gateway'),
             # The gateway isn't signed in to InvenTree: its signature is checked instead.
             path('webhook/', auth_exempt(views.WebhookView.as_view()), name='webhook'),
+            # The public shop: anyone may read it, while it is switched on.
+            path('shop/info/', auth_exempt(shop.InfoView.as_view()), name='shop-info'),
+            path('shop/products/', auth_exempt(shop.ProductsView.as_view()), name='shop-products'),
+            path('shop/products/<int:product>/', auth_exempt(shop.ProductView.as_view()), name='shop-product'),
+            path('shop/images/<int:product>/', auth_exempt(shop.ImageView.as_view()), name='shop-image'),
+            path('shop/settings/', shop.ShopSettingsView.as_view(), name='shop-settings'),
         ]

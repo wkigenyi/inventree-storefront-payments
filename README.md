@@ -117,6 +117,39 @@ that works until the answer:
   hour, 2, 6 and 12 hours. It can come twice, and out of order.
   Keep neither the token nor anything read with it.
 
+## The public shop
+
+For an online shop that people visit without signing in. It is off until a superuser switches it on, on the plugin's page.
+So far it is a catalogue to look at: orders and payments from it are still to come.
+
+**What is in it:** active, salable parts with the tag `shop` and a sale price in InvenTree's default currency (or in one
+InvenTree has an exchange rate for). Templates are left out. The page lists tagged parts that aren't shown, and why.
+
+Under `/plugin/storefront-payments/shop/`. Every address but the last answers `404` while the shop is off.
+
+| | Who | |
+| --- | --- | --- |
+| `GET info/` | anyone | `name`, `currency`, `phone`, `email` |
+| `GET products/` | anyone | `?search=&category=&sort=name\|price-asc\|price-desc&page=&pageSize=` (24, at most 100); answers `products`, `total`, `page`, `pageCount`, `categories` |
+| `GET products/{id}/` | anyone | one product |
+| `GET images/{id}/` | anyone | its main image; `?size=small` for 256 pixels |
+| `GET`, `PUT settings/` | superuser | `enabled`, `name`, `phone`, `email`, `lowStock`; what isn't sent stays |
+
+```json
+{"id": 7, "name": "Coffee", "description": "…", "category": {"id": 2, "name": "Drinks"}, "units": "",
+ "image": {"full": "images/7/?v=1f…", "small": "images/7/?v=1f…&size=small"},
+ "prices": [{"quantity": 1, "price": 12000}, {"quantity": 10, "price": 11000}], "stock": {"state": "LOW", "left": 3}}
+```
+
+- **Nothing else of a part is shown**: no internal number, cost, supplier, location, notes, parameters or exact stock.
+  `stock` is `IN_STOCK`, `LOW` with the number left, or `OUT`. Keywords help the search but are not shown.
+- **Stock** leaves out what is promised to sales and build orders, what has expired (unless InvenTree sells expired
+  stock), and items with serial numbers, which somebody has to choose.
+- **`prices`** hold from their quantity up; below the first one, the first one holds.
+- **Images** are relative to `shop/`. JPEG, PNG, WebP and GIF only: an SVG can hold a script.
+- **Delay:** changes show within half a minute, images within an hour unless replaced. Switching off works at once.
+- **Limit:** 1,200 requests a minute per address. A shop's server should keep what it reads for a minute.
+
 ## Development
 
 ```sh
@@ -124,4 +157,4 @@ sh run-tests.sh       # runs the tests inside an InvenTree container; needs only
 ```
 
 The first run builds an empty database (about 2 minutes); later runs reuse it. `docker rm -f storefront-payments-tests`
-throws it away. Tested with InvenTree 1.7.3.
+throws it away. Tested with InvenTree 1.7.3 and 1.7.8.
