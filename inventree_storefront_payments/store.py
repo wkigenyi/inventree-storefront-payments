@@ -42,7 +42,7 @@ SHOP_DEFAULTS = {
 }
 
 CHECKOUT_DEFAULTS = {
-    'address': '', 'keyHash': '', 'keyAt': None, 'holdMinutes': 30, 'perVisitor': 3, 'perPhone': 3, 'perShop': 50,
+    'address': '', 'keyHash': '', 'keyAt': None, 'holdMinutes': 30, 'perVisitor': 20, 'perPhone': 3, 'perShop': 50,
     'pickup': True, 'pickupPlace': '',
     # The InvenTree company that online orders are for.
     'customer': None,
