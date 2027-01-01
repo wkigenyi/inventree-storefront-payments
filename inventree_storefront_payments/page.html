@@ -10,7 +10,8 @@
   body { font: 15px/1.5 system-ui, sans-serif; max-width: 44rem; margin: 2rem auto; padding: 0 1rem; }
   h1 { font-size: 1.4rem; margin-bottom: .25rem } h2 { font-size: 1.05rem; margin: 2rem 0 .5rem }
   label { display: block; font-weight: 600; margin-top: 1rem }
-  input, select { font: inherit; width: 100%; box-sizing: border-box; padding: .5rem; border: 1px solid var(--line); border-radius: 6px }
+  h3 { font-size: 1rem; margin: 2rem 0 .25rem }
+  input, select, textarea { font: inherit; width: 100%; box-sizing: border-box; padding: .5rem; border: 1px solid var(--line); border-radius: 6px }
   small, .quiet { color: var(--quiet); font-weight: 400 }
   .error { color: var(--bad); display: block }
   button { font: inherit; padding: .5rem 1rem; border: 1px solid var(--line); border-radius: 6px; cursor: pointer; margin: 1rem .5rem 0 0 }
@@ -52,7 +53,55 @@
   <button type="submit" id="save">Test and save</button>
 </form>
 
-<h2>Changes</h2>
+<h2>Online shop</h2>
+<p class="quiet">Lets anyone see the parts tagged <b>shop</b>, with their sale prices, without signing in.</p>
+<p id="shopState" role="status">Loading…</p>
+<ul id="leftOut"></ul>
+<form id="shopForm" autocomplete="off" novalidate>
+  <label for="enabled">Shop</label>
+  <select id="enabled" name="enabled"><option value="false">Off</option><option value="true">On: anyone can see it</option></select>
+  <label for="name">Name <small>empty for the company name</small></label>
+  <input id="name" name="name" maxlength="100">
+  <label for="phone">Phone <small>shown to shoppers</small></label>
+  <input id="phone" name="phone" type="tel" maxlength="30">
+  <label for="email">Email <small>shown to shoppers</small></label>
+  <input id="email" name="email" type="email" maxlength="254">
+  <label for="lowStock">Low stock <small>shoppers see how many are left from this number down</small></label>
+  <input id="lowStock" name="lowStock" type="number" min="0" max="100">
+  <label for="privacy">Privacy notice <small id="privacyState"></small></label>
+  <textarea id="privacy" name="privacy" rows="8" maxlength="20000"></textarea>
+  <p class="quiet">What you do with buyers' details. An empty line starts a new paragraph, <b># </b> before a line makes it a heading, and <b>- </b> a point in a list.</p>
+  <h3>Orders</h3>
+  <p id="orderState" class="quiet"></p>
+  <label for="address">Shop's address <small>where buyers come back to after paying</small></label>
+  <input id="address" name="address" type="url" placeholder="https://shop.example.com">
+  <label for="areas">Delivery areas <small>one on each line, with its fee: Kampala = 5000</small></label>
+  <textarea id="areas" name="areas" rows="4"></textarea>
+  <label for="pickup">Pickup</label>
+  <select id="pickup" name="pickup"><option value="true">Yes, free</option><option value="false">No, only delivery</option></select>
+  <label for="pickupPlace">Where to pick up <small>shown to buyers</small></label>
+  <input id="pickupPlace" name="pickupPlace" maxlength="100">
+  <label for="emails">Emails to buyers <small id="mailState">when an order is paid, sent, or cancelled after it was paid</small></label>
+  <select id="emails" name="emails"><option value="true">Yes</option><option value="false">No</option></select>
+  <label for="holdMinutes">Minutes to pay <small>an unpaid order holds its stock this long, then it is cancelled</small></label>
+  <input id="holdMinutes" name="holdMinutes" type="number" min="10" max="180">
+  <label for="perVisitor">Unpaid orders at once, per visitor</label>
+  <input id="perVisitor" name="perVisitor" type="number" min="1" max="100">
+  <label for="perPhone">Unpaid orders at once, per phone number</label>
+  <input id="perPhone" name="perPhone" type="number" min="1" max="100">
+  <label for="perShop">Unpaid orders at once, in the whole shop</label>
+  <input id="perShop" name="perShop" type="number" min="1" max="1000">
+  <button type="submit">Save shop</button>
+  <p id="shopMessage" aria-live="polite"></p>
+</form>
+<h3>Shop key</h3>
+<p class="quiet">Proves to InvenTree that an order comes from your shop. Set it on the shop's server as <b>SHOP_KEY</b>.</p>
+<p id="keyState"></p>
+<button type="button" id="newKey">Make a key</button>
+<span id="keySure" hidden>The shop takes no orders until it has the new key. <button type="button" id="keyReally">Yes, make a new key</button><button type="button" id="keyKeep">Keep the old one</button></span>
+<p id="key" aria-live="polite"></p>
+
+<h2>Changes to the connection</h2>
 <ul id="history" class="quiet"></ul>
 
 <script>
@@ -86,6 +135,19 @@ function show(data) {
   $("history").replaceChildren(...(data.history.length ? data.history.map((h) => el("li", `${when(h.at)}, ${h.by}: ${h.what}`)) : [el("li", "None yet.")]))
 }
 
+function problems(form, errors) {
+  for (const old of form.querySelectorAll(".error")) old.remove()
+  for (const input of form.querySelectorAll("[aria-invalid]")) { input.removeAttribute("aria-invalid"); input.removeAttribute("aria-describedby") }
+  for (const [field, text] of Object.entries(errors ?? {})) {
+    const note = el("span", text, "error")
+    note.id = `${field}-error`
+    $(field).setAttribute("aria-invalid", "true")
+    $(field).setAttribute("aria-describedby", note.id)
+    $(field).after(note)
+  }
+  form.querySelector("[aria-invalid]")?.focus()
+}
+
 function results(data, message) {
   $("message").textContent = message ?? data.detail ?? ""
   $("checks").replaceChildren(...(data.checks ?? []).map((c) => {
@@ -94,16 +156,7 @@ function results(data, message) {
     if (c.message) li.append(el("div", c.message))
     return li
   }))
-  for (const old of document.querySelectorAll(".error")) old.remove()
-  for (const input of $("form").querySelectorAll("[aria-invalid]")) { input.removeAttribute("aria-invalid"); input.removeAttribute("aria-describedby") }
-  for (const [field, text] of Object.entries(data.errors ?? {})) {
-    const note = el("span", text, "error")
-    note.id = `${field}-error`
-    $(field).setAttribute("aria-invalid", "true")
-    $(field).setAttribute("aria-describedby", note.id)
-    $(field).after(note)
-  }
-  document.querySelector("[aria-invalid]")?.focus()
+  problems($("form"), data.errors)
 }
 
 async function busy(work) {
@@ -136,6 +189,56 @@ $("really").addEventListener("click", () => busy(async () => {
   show(data)
   results(data, data.state ? "Removed. Online payments are off." : undefined)
 }))
+const lacks = { OFF: "the shop is off", NOT_CONNECTED: "no payment gateway is connected", NO_ADDRESS: "the shop's address is missing", NO_KEY: "there is no shop key", NO_DELIVERY: "there is no pickup and no delivery area" }
+const numbers = ["lowStock", "holdMinutes", "perVisitor", "perPhone", "perShop"]
+let hasKey = false
+const why = { INACTIVE: "not active", NOT_SALABLE: "not salable", TEMPLATE: "a template", NO_PRICE: "no sale price in the shop's currency" }
+function showShop(data, fill) {
+  if (!data.shop) { $("shopState").textContent = data.detail ?? "The shop's settings couldn't be read."; return }
+  $("shopState").textContent = `${data.shop.enabled ? "On" : "Off"}. ${data.published} published in ${data.currency}.${data.leftOut.length ? " Tagged, but not shown:" : ""}`
+  $("leftOut").replaceChildren(...data.leftOut.map((part) => el("li", `${part.name}: ${why[part.reason]}`)))
+  $("orderState").textContent = data.missing.length ? `Orders can't be placed: ${data.missing.map((code) => lacks[code]).join("; ")}.` : "Orders can be placed."
+  if (!data.mail) $("mailState").textContent = "none are sent: InvenTree has no mail server set up"
+  $("privacyState").textContent = data.privacy.text ? `last changed ${when(data.privacy.at)}` : "empty: the shop shows its standard text. Have that checked before you take real money"
+  hasKey = data.checkout.hasKey
+  $("keyState").textContent = hasKey ? `Made ${when(data.checkout.keyAt)}.` : "There is none yet."
+  if (!fill) return
+  for (const k of ["enabled", "name", "phone", "email", "lowStock"]) $(k).value = String(data.shop[k])
+  for (const k of ["address", "pickup", "pickupPlace", "emails", ...numbers.slice(1)]) $(k).value = String(data.checkout[k])
+  $("privacy").value = data.privacy.text
+  $("areas").value = data.areas.map((area) => `${area.name} = ${area.fee}`).join("\n")
+}
+function readAreas(text) {
+  return text.split("\n").filter((row) => row.trim()).map((row) => {
+    const at = row.lastIndexOf("=")
+    const fee = row.slice(at + 1).replace(/[\s,]/g, "")
+    return { name: row.slice(0, Math.max(at, 0)).trim(), fee: /^\d+$/.test(fee) ? Number(fee) : null }
+  })
+}
+async function makeKey() {
+  $("keySure").hidden = true
+  const data = await ask("POST", "shop/key/")
+  if (data.key) showShop(data, false)
+  $("key").textContent = data.key ? `${data.key} Copy it now: it isn't shown again.` : data.detail
+}
+$("newKey").addEventListener("click", () => { if (!hasKey) return makeKey(); $("keySure").hidden = false; $("keyKeep").focus() })
+$("keyReally").addEventListener("click", makeKey)
+$("keyKeep").addEventListener("click", () => { $("keySure").hidden = true; $("newKey").focus() })
+$("shopForm").addEventListener("submit", async (event) => {
+  event.preventDefault()
+  const button = event.submitter
+  if (button) button.disabled = true
+  const sent = Object.fromEntries(new FormData($("shopForm")))
+  const data = await ask("PUT", "shop/settings/", {
+    ...sent, enabled: sent.enabled === "true", pickup: sent.pickup === "true", emails: sent.emails === "true", areas: readAreas(sent.areas),
+    ...Object.fromEntries(numbers.map((k) => [k, sent[k] === "" ? null : Number(sent[k])])),
+  })
+  if (button) button.disabled = false
+  if (data.saved) showShop(data, true)
+  problems($("shopForm"), data.errors)
+  $("shopMessage").textContent = data.saved ? "Saved." : data.errors ? "Some details need correcting." : data.detail
+})
+ask("GET", "shop/settings/").then((data) => showShop(data, true))
 ask("GET", "status/").then((data) => { show(data); if (!data.state) $("state").textContent = data.detail })
 </script>
 </body>

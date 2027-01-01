@@ -87,15 +87,16 @@ def report(reference, session_id=None, webhook_id='', failures=0, looks=0):
         logger.error('Storefront payments: gave up on %s. Open its order to bring it up to date. %s', reference, problem)
         return
     logger.warning('Storefront payments: %s again in %s seconds. %s', reference, gaps[tried], problem)
-    _later(gaps[tried], reference, session_id, webhook_id, failures, looks)
+    later(REPORT, gaps[tried], reference, session_id, webhook_id, failures, looks)
 
 
-def _later(seconds, *args):
+def later(task, seconds, *args):
+    """Has InvenTree's background worker run one of this plugin's tasks, once."""
     from django_q.models import Schedule
 
     Schedule.objects.create(
         name=TOKEN_NAME,
-        func=REPORT,
+        func=task,
         args=repr(args),
         schedule_type=Schedule.ONCE,
         next_run=timezone.now() + datetime.timedelta(seconds=seconds),
