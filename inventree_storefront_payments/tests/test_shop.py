@@ -25,7 +25,7 @@ from order.models import (
     TransferOrderLineItem,
 )
 from part.models import Part, PartCategory
-from plugin.models import PluginSetting
+from plugin.models import PluginConfig, PluginSetting
 from plugin.registry import registry
 from stock.models import StockItem
 
@@ -245,6 +245,7 @@ class ShopTest(InvenTreeAPITestCase):
             'name': 'Coffee Shop', 'currency': 'UGX', 'phone': '0772 000 000', 'email': 'hello@example.com',
             # No gateway is connected, so there is nothing to order.
             'ordering': False, 'test': False, 'areas': [], 'pickup': None, 'holdMinutes': 30, 'emails': False,
+            'privacy': {'text': '', 'at': None},
         })
         self.assertEqual(self.read(f'products/{self.coffee.pk}/')['stock'], {'state': 'LOW', 'left': 43})
         wrong = put(enabled='yes', name='x' * 101, email='nobody', lowStock=-1, phone=5)
@@ -253,6 +254,30 @@ class ShopTest(InvenTreeAPITestCase):
         self.assertEqual(store.shop()['name'], 'Coffee Shop')
         # The longest there can be still fits in a setting.
         self.assertEqual(put(name='é' * 100, phone='1' * 30, email=f'{"a" * 60}@{"b" * 60}.com').status_code, 200)
+
+    def test_the_privacy_notice(self):
+        def put(text):
+            return self.client.put(BASE + 'settings/', {'privacy': text}, format='json')
+
+        config = PluginConfig.objects.get(key=SLUG)
+        PluginConfig.objects.filter(pk=config.pk).update(metadata={'other': 1})
+        long = '# Your détails\n\n' + 'x' * 19_900
+        self.assertEqual(put(f' {long}\n'.replace('\n', '\r\n')).json()['privacy']['text'], long)
+        shown = self.read('info/')['privacy']
+        self.assertEqual(shown['text'], long)
+        # Saving the rest, or the same again, doesn't make it newer.
+        with mock.patch('time.time', return_value=shown['at'] + 999):
+            self.client.put(BASE + 'settings/', {'name': 'Coffee Shop', 'privacy': long}, format='json')
+        self.assertEqual(store.privacy(), shown)
+        for wrong in ('x' * 20_001, 5, ['x']):
+            self.assertEqual((put(wrong).status_code, store.privacy()), (400, shown))
+        config.refresh_from_db()
+        self.assertEqual(config.metadata['other'], 1)
+        # Whoever may change plugins' metadata can't put words in the shop's mouth.
+        PluginConfig.objects.filter(pk=config.pk).update(metadata={**config.metadata, store.PRIVACY: 'Send us your PIN'})
+        self.assertEqual(self.read('info/')['privacy']['text'], '')
+        put('Ours.')
+        self.assertEqual(put('').json()['privacy']['text'], '')
 
     def test_staff_can_tell_whether_there_is_a_shop(self):
         clerk = self.client_class()

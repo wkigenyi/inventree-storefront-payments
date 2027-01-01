@@ -35,6 +35,7 @@ LOCKED = 'LOCKED'
 # InvenTree keeps at most this many characters in a setting.
 MAX_LENGTH = 2000
 HISTORY_ENTRIES = 10
+PRIVACY = 'storefront_shop_privacy'
 # How long a test may take. After that its candidate is worth nothing.
 CANDIDATE_SECONDS = 120
 SHOP_DEFAULTS = {
@@ -235,6 +236,36 @@ def save_shop(changed):
     """
     with exclusive():
         _write(SHOP, {**shop(), **changed})
+
+
+def privacy():
+    """What the business tells buyers about their details: `{text, at}`. Empty until it is written."""
+    sealed = (_metadata() or {}).get(PRIVACY)
+    try:
+        return json.loads(_fernet(PRIVACY).decrypt(sealed.encode())) if sealed else {'text': '', 'at': None}
+    except (InvalidToken, ValueError, AttributeError):
+        # Changed by someone else. The shop then shows its standard text.
+        return {'text': '', 'at': None}
+
+
+def save_privacy(text):
+    """Kept on the plugin's own record, because it is too long for a setting. Sealed, so only this page changes it."""
+    from plugin.models import PluginConfig
+
+    with exclusive():
+        if text == privacy()['text']:
+            return
+        data = json.dumps({'text': text, 'at': int(time.time())}).encode()
+        metadata = {**(_metadata() or {}), PRIVACY: _fernet(PRIVACY).encrypt(data).decode()}
+        # Not save(): that makes InvenTree load all plugins again.
+        PluginConfig.objects.filter(pk=_config().pk).update(metadata=metadata)
+
+
+def _metadata():
+    """From the database: another process may have changed it."""
+    from plugin.models import PluginConfig
+
+    return PluginConfig.objects.filter(pk=_config().pk).values_list('metadata', flat=True).first()
 
 
 def checkout():

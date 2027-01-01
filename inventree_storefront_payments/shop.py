@@ -27,6 +27,7 @@ logger = logging.getLogger('inventree')
 
 LENGTHS = {'name': 100, 'phone': 30, 'email': 254}
 MAX_LOW_STOCK = 100
+MAX_PRIVACY = 20_000
 # From, to.
 NUMBERS = {'holdMinutes': (10, 180), 'perVisitor': (1, 100), 'perPhone': (1, 100), 'perShop': (1, 1000)}
 MAX_AREAS = 30
@@ -85,6 +86,8 @@ class InfoView(ShopView):
             'holdMinutes': checkout['holdMinutes'],
             # Whether buyers who give an address hear about their order.
             'emails': ordering and mails.sending(),
+            # What buyers are told about their details. Without a text the shop shows its own.
+            'privacy': store.privacy(),
         })
 
 
@@ -230,6 +233,11 @@ class ShopSettingsView(PluginView):
         """Changes what is sent, and leaves the rest."""
         changed, errors = read_settings(request.data)
         checkout, areas, more = read_checkout(request.data)
+        privacy = request.data.get('privacy') if isinstance(request.data, dict) else None
+        if privacy is not None:
+            privacy = privacy.replace('\r\n', '\n').strip() if isinstance(privacy, str) else None
+            if privacy is None or len(privacy) > MAX_PRIVACY:
+                errors['privacy'] = f'Enter at most {MAX_PRIVACY:,} characters.'
         if errors or more:
             return Response({'saved': False, 'errors': {**errors, **more}}, status=400)
         try:
@@ -239,6 +247,8 @@ class ShopSettingsView(PluginView):
                     store.save_checkout(checkout)
                 if areas is not None:
                     store.save_areas(areas)
+                if privacy is not None:
+                    store.save_privacy(privacy)
         except store.TooLong:
             return Response({'saved': False, 'errors': {'areas': 'These are too many, or their names too long.'}}, status=400)
         logger.info('Storefront payments: online shop settings changed by user %s', request.user.pk)
@@ -259,6 +269,7 @@ def describe():
             'hasKey': bool(store.checkout()['keyHash']),
         },
         'areas': store.areas(),
+        'privacy': store.privacy(),
         # Whether InvenTree itself can send mail.
         'mail': mails.configured(),
         # Why orders can't be placed. Empty when they can.

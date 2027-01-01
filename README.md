@@ -133,7 +133,7 @@ superusers' two.
 
 | | Who | |
 | --- | --- | --- |
-| `GET info/` | anyone | `name`, `currency`, `phone`, `email`; `ordering`: whether orders can be placed, and then `areas` (`id`, `name`, `fee`), `pickup` (`place`, or null), `holdMinutes` and `test`: whether payments are only tests |
+| `GET info/` | anyone | `name`, `currency`, `phone`, `email`; `ordering`: whether orders can be placed, and then `areas` (`id`, `name`, `fee`), `pickup` (`place`, or null), `holdMinutes` and `test`: whether payments are only tests; `privacy`: the business's privacy notice, `text` (empty: the shop shows its own) and `at`, when it was changed |
 | `GET products/` | anyone | `?search=&category=&sort=name\|price-asc\|price-desc&page=&pageSize=` (24, at most 100); answers `products`, `total`, `page`, `pageCount`, `categories` |
 | `GET products/{id}/` | anyone | one product |
 | `GET images/{id}/` | anyone | its main image; `?size=small` for 256 pixels |
@@ -141,7 +141,7 @@ superusers' two.
 | `POST orders/` | shop key | places an order and opens its payment page |
 | `GET orders/{token}/` | shop key | an order, for its buyer |
 | `POST orders/{token}/pay/` | shop key | `{pay}`: its payment page, or a new one when that ran out |
-| `GET`, `PUT settings/` | superuser | `enabled`, `name`, `phone`, `email`, `lowStock`, `address`, `areas` (`name`, `fee`), `pickup`, `pickupPlace`, `emails`, `holdMinutes`, `perVisitor`, `perPhone`, `perShop`; what isn't sent stays |
+| `GET`, `PUT settings/` | superuser | `enabled`, `name`, `phone`, `email`, `lowStock`, `address`, `areas` (`name`, `fee`), `pickup`, `pickupPlace`, `emails`, `holdMinutes`, `perVisitor`, `perPhone`, `perShop`, `privacy` (at most 20,000 characters); what isn't sent stays |
 | `POST key/` | superuser | makes a new shop key, shown this once; the old one stops working |
 
 ```json

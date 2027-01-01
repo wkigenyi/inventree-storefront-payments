@@ -68,6 +68,9 @@
   <input id="email" name="email" type="email" maxlength="254">
   <label for="lowStock">Low stock <small>shoppers see how many are left from this number down</small></label>
   <input id="lowStock" name="lowStock" type="number" min="0" max="100">
+  <label for="privacy">Privacy notice <small id="privacyState"></small></label>
+  <textarea id="privacy" name="privacy" rows="8" maxlength="20000"></textarea>
+  <p class="quiet">What you do with buyers' details. An empty line starts a new paragraph, <b># </b> before a line makes it a heading, and <b>- </b> a point in a list.</p>
   <h3>Orders</h3>
   <p id="orderState" class="quiet"></p>
   <label for="address">Shop's address <small>where buyers come back to after paying</small></label>
@@ -196,11 +199,13 @@ function showShop(data, fill) {
   $("leftOut").replaceChildren(...data.leftOut.map((part) => el("li", `${part.name}: ${why[part.reason]}`)))
   $("orderState").textContent = data.missing.length ? `Orders can't be placed: ${data.missing.map((code) => lacks[code]).join("; ")}.` : "Orders can be placed."
   if (!data.mail) $("mailState").textContent = "none are sent: InvenTree has no mail server set up"
+  $("privacyState").textContent = data.privacy.text ? `last changed ${when(data.privacy.at)}` : "empty: the shop shows its standard text. Have that checked before you take real money"
   hasKey = data.checkout.hasKey
   $("keyState").textContent = hasKey ? `Made ${when(data.checkout.keyAt)}.` : "There is none yet."
   if (!fill) return
   for (const k of ["enabled", "name", "phone", "email", "lowStock"]) $(k).value = String(data.shop[k])
   for (const k of ["address", "pickup", "pickupPlace", "emails", ...numbers.slice(1)]) $(k).value = String(data.checkout[k])
+  $("privacy").value = data.privacy.text
   $("areas").value = data.areas.map((area) => `${area.name} = ${area.fee}`).join("\n")
 }
 function readAreas(text) {
